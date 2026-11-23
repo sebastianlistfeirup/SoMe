@@ -84,6 +84,17 @@ Backup og gendannelse
 ---------------------
 `backup --verify` bruger SQLite Online Backup API, inkluderer godkendte outputs og kontrollerer ZIP, DB-integrity og filhashes. Uden BACKUP_KEY er lokal backup ukrypteret og ikke produktionsgodkendt. Generér en Fernet-nøgle lokalt og opbevar den separat; offsite upload er bevidst ikke konfigureret uden ejerens valg. Gendan altid til en tom separat mappe med `restore`; publishing og betalte jobs forbliver slået fra via miljøet.
 
+Alt streames i stykker på højst 16 MB, så backup, verify, restore og offsite upload aldrig holder hele arkivet eller en hel video i hukommelsen. Den tidligere udgave blev OOM-dræbt i workeren (mem_limit 5 GB), da arkivet nåede ca. 1,3 GB; en backup på 1,3 GB bruger nu ca. 140 MB RAM.
+
+Filformater i data/backups (`some-backup-<UTC-tid>.zip*`):
+- `.zip.encc` (skrives siden 2026-11-18): chunked AES-256-GCM. Filen starter med `PPBKGCM1`, chunkstørrelse og et tilfældigt salt; filnøglen afledes med HKDF-SHA256 af BACKUP_KEY og saltet. Hver chunk er autentificeret med sit nummer og et slut-flag, så ombyttede, manglende, afkortede eller tilføjede data afvises. Filen er stort set lige så stor som zip-arkivet.
+- `.zip.enc` (backups før 2026-11-18): ét Fernet-token over hele zip-filen (ca. 33 % større). Kan stadig verificeres og gendannes; den dekrypteres som stream, og HMAC kontrolleres.
+- `.zip`: ukrypteret, kun uden BACKUP_KEY. Sendes aldrig offsite.
+
+Begge krypterede formater bruger samme BACKUP_KEY (en Fernet-nøgle). `.zip.encc` kan ikke åbnes med et almindeligt værktøj: gendannelse på en ny maskine kræver denne kodebase (`app/pipeline/backup.py`) og nøglen, fx `python -m app.cli restore --input <backup> --target <tom mappe>`. Opbevar derfor nøglen sammen med adgang til repoet, ikke kun på serveren.
+
+Zip'en skrives direkte ind i krypteringen (ingen ukrypteret kopi på disken) og får først sit endelige navn, når den er færdig, så en afbrudt kørsel aldrig efterlader en halv `some-backup-*`. Verify og restore dekrypterer til en midlertidig `.tmp-backup-*`-mappe ved siden af backuppen, ikke til containerens /tmp; mapper fra afbrudte kørsler slettes automatisk efter 24 timer. Planlæg ledig disk svarende til ca. to gange arkivets størrelse. Videoer og billeder lagres ukomprimeret i zip'en (de er allerede komprimeret).
+
 Server
 ------
 Produktionen kører Contabo Cloud VPS Plus 6 med Ubuntu 24.04, 6 vCPU, 12 GB RAM og 300 GB NVMe. Se scripts/deploy.sh og STATUS. Dashboardet bindes til loopback bag Caddy, og ejerens aktuelle IP skal være whitelistet.

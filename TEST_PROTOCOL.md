@@ -321,3 +321,29 @@ Commit `24447828`: **295 passed** lokalt (23 nye tests). Pushet, **ikke deployet
   - `/review`, `/account/security`, `/operations` og `/media/...` sender til login med `next`.
   - Forkert password giver 401.
   - Ejerens computer: `/login` 200.
+
+## Streaming backup og formatet `.zip.encc` — 2026-11-18/19
+
+- **Fejl:** `deploy.sh` stoppede 2026-11-18 i `backup_before_migration` med exit 137 (cgroup OOM, ca. 5,2 GB RSS). Den natlige backup fejlede af samme grund. Årsagen var, at hele zip-filen (ca. 1,3 GB) og hele Fernet-krypteringen lå i hukommelsen, og at verify, restore og offsite upload læste hele filer med `read_bytes()`. `5ad6a2b9` blev deployet manuelt med en DB-backup.
+- **Rettelse (`ef900bc2`):**
+  - Nyt format `.zip.encc`: chunked AES-256-GCM i chunks på 16 MB, nøgle via HKDF fra BACKUP_KEY og tilfældigt salt. Chunknummer og slut-flag er autentificeret.
+  - Zip'en streames direkte ind i krypteringen og omdøbes på plads, når den er færdig.
+  - Gamle `.zip.enc` dekrypteres som stream med HMAC-kontrol.
+  - Verify streamer CRC og manifest-hash for hver fil og udpakker kun `some.db`. Offsite upload streamer med `Content-Length`.
+  - Midlertidige `.tmp-backup-*`-mapper fra afbrudte kørsler slettes efter 24 timer.
+- **Tests:** nye `tests/test_backup_streaming.py`:
+  - chunkgrænser, manipulation, afkortning, ombytning og forkert nøgle;
+  - stream-Fernet giver præcis samme resultat som Fernet;
+  - gamle `.zip.enc` verificeres, gendannes og består restore drill;
+  - 48 MB create+verify+restore holder sig under 12 MiB sporet hukommelse (målt 4,1 MiB).
+  - 404 passed på VPS i det live image (app/tests read-only, `--network none`).
+- **Rigtige data på VPS (ny kode, 1 GB loft):**
+  - Fuld backup på 1,30 GB oprettet og verificeret på 15 sek. med 139 MB max RSS.
+  - `some-backup-20261117T154153Z.zip.enc` (gammelt format) verificeret med 90 MB.
+  - Restore drill af den nye fil: integrity ok, 24 videoversioner, 48 publiceringer.
+- **Deploy (`ef900bc247ee`, ejerens OK, 2026-11-19 20:52–20:55 UTC):**
+  - Ingen job var RUNNING; publiceringsjobbet 2faf8f0c blev afventet (SUCCEEDED).
+  - Uændret `deploy.sh`: 404 passed. `backup --verify` gav `some-backup-20261119T205435Z.zip.encc` (2,2 GB, encrypted og verified) på ca. 25 sek.
+  - Migration, doctor og health gate bestået. Rollback-mål `5ad6a2b9da3c`.
+- **Efterfølgende:** de natlige backups 20.–23. nov. er SUCCEEDED (op til 3,4 GB).
+- **Oprydning (ejerens OK, 2026-11-23):** ni midlertidige mapper fra de dræbte kørsler (ca. 11 GB) i `/opt/some/data/backups` er slettet.

@@ -247,7 +247,8 @@ NVIDIAs vilkår: https://www.nvidia.com/en-us/geforce-now/terms-of-use/
 
 ## 11. Backup og offsite lager
 
-- Seneste verificerede krypterede backup er `/data/backups/some-backup-20261111T155413Z.zip.enc`.
+- Natlige backups lykkes og verificeres igen siden deploy 2026-11-19 (de fejlede 18.–19. nov. pga. hukommelse). Seneste: `/data/backups/some-backup-20261123T020000Z.zip.encc` (3,4 GB).
+- Nye backups har formatet `.zip.encc` (chunked AES-256-GCM, samme BACKUP_KEY); ældre `.zip.enc` kan stadig gendannes. Gendannelse kræver både nøglen og denne kodebase. Se README.txt, "Backup og gendannelse".
 - Vælg separat lager med dokumenteret pris og sikker adgang. Behold 7 daglige + 4 ugentlige kopier og udfør restoretest i separat mappe.
 - Offsite-overførsel er ikke konfigureret. Backupnøglen skal opbevares separat fra serveren.
 
