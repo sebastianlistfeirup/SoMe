@@ -202,3 +202,46 @@ def test_http_rejection_creates_no_publication_jobs(db, awaiting_video):
         assert db.query(Job).filter_by(kind="publish").count() == 0
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.mark.parametrize("mode", ["auto", "now"])
+def test_http_publish_mode_auto_spaces_and_now_is_immediate(db, awaiting_video, monkeypatch, mode):
+    from datetime import datetime, timezone
+
+    from app.db.models import Job
+    from app.pipeline.release_slots import next_slot
+
+    complete_source_files(awaiting_video)
+    db.add(Setting(key="youtube_connection", value_json={"channel_id": "channel-1"}))
+    db.commit()
+    monkeypatch.setattr(get_settings(), "dry_run", False)
+    monkeypatch.setattr(get_settings(), "publish_enabled", True)
+    expected = next_slot(db, awaiting_video)
+    client, csrf = authenticated_client(db)
+    try:
+        page = client.get(f"/review/{awaiting_video.id}")
+        assert 'name="publish_mode" value="auto" checked' in page.text
+        data = {"csrf_token": csrf, "platforms": ["youtube"], "publish_mode": mode, "watched": "true"}
+        response = client.post(f"/review/{awaiting_video.id}/approve", data=data, follow_redirects=False)
+        assert response.status_code == 303
+        job = db.query(Job).filter_by(kind="publish").one()
+        due = job.due_at.replace(tzinfo=timezone.utc) if job.due_at.tzinfo is None else job.due_at
+        if mode == "auto":
+            assert job.payload["publish_at"] == expected.isoformat() and due == expected
+            assert "Udgivelsesplan" in client.get("/calendar").text
+        else:
+            assert job.payload["publish_at"] is None and due <= datetime.now(timezone.utc)
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_http_publish_mode_at_requires_a_time(db, awaiting_video, monkeypatch):
+    complete_source_files(awaiting_video)
+    db.add(Setting(key="youtube_connection", value_json={"channel_id": "channel-1"}))
+    db.commit()
+    client, csrf = authenticated_client(db)
+    try:
+        response = client.post(f"/review/{awaiting_video.id}/approve", data={"csrf_token": csrf, "platforms": ["youtube"], "publish_mode": "at", "watched": "true"}, follow_redirects=False)
+        assert response.status_code == 409 and "publication_time_required" in response.text
+    finally:
+        app.dependency_overrides.clear()

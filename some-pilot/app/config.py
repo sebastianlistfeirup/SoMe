@@ -11,6 +11,9 @@ class Settings(BaseSettings):
     app_name: str = "SoMe-maskinen"
     app_env: str = "development"
     app_timezone: str = "Europe/Copenhagen"
+    # Release spacing (app/pipeline/release_slots.py): local times, comma-separated.
+    release_long_slots: str = "17:00"
+    release_short_slots: str = "12:00,20:00"
     app_secret_key: str = ""
     database_url: str = "sqlite:///./data/some.db"
     data_dir: Path = Path("./data")

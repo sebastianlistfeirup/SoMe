@@ -316,3 +316,8 @@ code { user-select: all; }
 .feed-preview figcaption strong { color: #344054; font-size: .75rem; }
 .feed-preview figcaption small { margin-top: .2rem; color: #98a2b3; font-size: .62rem; }
 .add-destination { margin-top: 1rem; }
+.release-picker { border: 0; padding: 0; margin: 0 0 1rem; display: grid; gap: .45rem; }
+.release-picker legend { margin-bottom: .5rem; color: #475467; font-size: .72rem; font-weight: 650; }
+.release-picker .check { display: flex; gap: .55rem; align-items: flex-start; min-height: 44px; }
+.release-picker .check small { display: block; color: #667085; font-weight: 400; }
+.release-picker input[type="datetime-local"] { margin-top: .3rem; max-width: 16rem; }

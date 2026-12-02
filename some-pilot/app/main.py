@@ -20,6 +20,7 @@ from app.db.models import AuditEvent, AuthSession, AuthUser, Cost, Job, MetricSn
 from app.db.session import get_db, init_database
 from app.pipeline.approvals import ApprovalError, approve, approve_additional_destinations, approve_destinations, feed_variant, paused, set_pause, transition
 from app.pipeline.dispatch import enqueue_publication_jobs, normalize_publish_at
+from app.pipeline.release_slots import danish_when, kind_of, next_slot, upcoming
 from app.pipeline.jobs import enqueue
 from app.pipeline.platforms import FacebookPublisher, InstagramPublisher, TikTokPublisher, YouTubePublisher, manual_export
 from app.pipeline.tiktok_auth import open_id as tiktok_open_id
@@ -444,6 +445,10 @@ def review_detail(video_id: int, request: Request, db: Session = Depends(get_db)
     revision_job = next((job for job in db.query(Job).filter(Job.kind == "revise_post").order_by(Job.created_at.desc()).limit(100).all() if job.payload.get("video_id") == video.id), None)
     publication_jobs = [job for job in db.query(Job).filter(Job.kind == "publish").order_by(Job.created_at.desc()).limit(100).all() if job.payload.get("video_id") == video.id]
     revisions = [item for item in db.query(VideoVersion).filter(VideoVersion.topic_id == video.topic_id).order_by(VideoVersion.created_at.desc()).all() if item.features_json.get("revision_of") == video.id]
+    try:
+        suggested_slot = danish_when(next_slot(db, video)) if video.status == "AWAITING_OWNER" else None
+    except ValueError:
+        suggested_slot = None
     return render(
         request,
         "review_detail.html",
@@ -475,6 +480,8 @@ def review_detail(video_id: int, request: Request, db: Session = Depends(get_db)
         tiktok_direct_post_eligible=all((settings.tiktok_direct_post_enabled, settings.tiktok_direct_post_reviewed, settings.tiktok_direct_post_consent_confirmed)),
         tiktok_consent={"music": MUSIC_CONSENT, "branded": BRANDED_CONSENT, "music_url": MUSIC_USAGE_URL, "branded_url": BRANDED_CONTENT_URL},
         rejection_needs_new_production=requires_new_production(((latest_rejection.digest_json or {}) if latest_rejection else {}).get("rejection_categories", [])),
+        suggested_slot=suggested_slot,
+        release_kind=kind_of(video),
     )
 
 
@@ -487,6 +494,7 @@ def approve_video(
     account: str = Form(""),
     visibility: str = Form("public"),
     publish_at: str = Form(""),
+    publish_mode: str = Form(""),
     watched: bool = Form(False),
     ai_labels: list[str] | None = Form(None),
     ai_labels_present: bool = Form(False),
@@ -506,7 +514,21 @@ def approve_video(
     selected = platforms or ([platform] if platform else [preferred_platform(video)])
     destinations = []
     try:
-        scheduled_at = normalize_publish_at(publish_at)
+        # publish_mode: "auto" = next free release slot (app/pipeline/release_slots.py), "at" = the owner's own time,
+        # "now" = at once. An empty mode keeps the old behaviour (publish_at if given, else at once).
+        if publish_mode not in ("", "auto", "at", "now"):
+            raise ApprovalError("invalid_publish_mode")
+        if publish_mode == "auto":
+            try:
+                scheduled_at = next_slot(db, video).isoformat()
+            except ValueError as exc:
+                raise ApprovalError(str(exc)) from exc
+        elif publish_mode == "now":
+            scheduled_at = None
+        else:
+            if publish_mode == "at" and not publish_at:
+                raise ApprovalError("publication_time_required")
+            scheduled_at = normalize_publish_at(publish_at)
         tiktok_options = None
         if "tiktok" in selected:
             if not all((settings.tiktok_direct_post_enabled, settings.tiktok_direct_post_reviewed, settings.tiktok_direct_post_consent_confirmed)):
@@ -650,7 +672,8 @@ def export(video_id: int, platform: str, db: Session = Depends(get_db), auth=Dep
 @app.get("/calendar", response_class=HTMLResponse)
 def calendar(request: Request, db: Session = Depends(get_db), auth=Depends(require_user)):
     publications = db.query(Publication).order_by(Publication.scheduled_at.desc().nullslast()).all()
-    return render(request, "calendar.html", db, auth, publications=publications)
+    plan = [{**row, "when": danish_when(row["at"])} for row in upcoming(db)]
+    return render(request, "calendar.html", db, auth, publications=publications, plan=plan)
 
 
 @app.get("/results", response_class=HTMLResponse)
